@@ -1,0 +1,46 @@
+name: Sync OpenAI Voice IP Rules
+
+on:
+  schedule:
+    # Every Monday & Thursday at 04:00 UTC (12:00 UTC+8)
+    - cron: "0 4 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Mihomo for MRS compilation
+        run: |
+          set -euo pipefail
+          TAG=$(curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")
+          URL="https://github.com/MetaCubeX/mihomo/releases/download/${TAG}/mihomo-linux-amd64-${TAG}.gz"
+          echo "Downloading ${URL}"
+          curl -fsSL "$URL" -o /tmp/mihomo.gz
+          gunzip -f /tmp/mihomo.gz
+          chmod +x /tmp/mihomo
+          /tmp/mihomo -v
+
+      - name: Fetch official OpenAI Voice IPs and build all formats
+        run: |
+          python3 scripts/sync_voice.py --mihomo /tmp/mihomo
+
+      - name: Commit and push if updated
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- openai-voice.list openai-voice.yaml openai-voice-loon.list openai-voice.json openai-voice.mrs; then
+            echo "No upstream changes in OpenAI Voice IP list."
+            exit 0
+          fi
+          CREATION=$(python3 -c "import json; print(json.load(open('openai-voice.json'))['creationTime'])")
+          COUNT=$(python3 -c "import json; print(json.load(open('openai-voice.json'))['count'])")
+          git add openai-voice.list openai-voice.yaml openai-voice-loon.list openai-voice.json openai-voice.mrs
+          git commit -m "chore: sync OpenAI Voice IPs (${COUNT} CIDRs, snapshot ${CREATION})"
+          git push
